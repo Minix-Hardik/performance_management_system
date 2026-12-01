@@ -189,16 +189,6 @@ def _get_year_date_range(ref_date=None, company=None):
     from frappe.utils import getdate, today
 
     ref = getdate(ref_date or today())
-    try:
-        # pyrefly: ignore [missing-import]
-        from erpnext.accounts.utils import get_fiscal_year
-
-        fy = get_fiscal_year(ref, company=company, as_dict=True)
-        if fy and fy.year_start_date and fy.year_end_date:
-            return getdate(fy.year_start_date), getdate(fy.year_end_date)
-    except Exception:
-        pass
-
     return getdate(f"{ref.year}-01-01"), getdate(f"{ref.year}-12-31")
 
 
