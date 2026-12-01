@@ -57,6 +57,12 @@ frappe.ui.form.on('Appraisal', {
         if (frm.fields_dict.self_ratings) {
             frm.toggle_display("self_ratings", false);
         }
+        if (frm.fields_dict.custom_section_break_l40xg) {
+            frm.toggle_display("custom_section_break_l40xg", false);
+        }
+        if (frm.fields_dict.custom_question_child_table) {
+            frm.toggle_display("custom_question_child_table", false);
+        }
         toggle_questions_visibility(frm);
         if (frm.fields_dict.custom_self_appraisal_rating_html) {
             let $container = frm.get_field('custom_self_appraisal_rating_html').$wrapper;
@@ -71,6 +77,12 @@ frappe.ui.form.on('Appraisal', {
     onload(frm) {
         if (frm.fields_dict.self_ratings) {
             frm.toggle_display("self_ratings", false);
+        }
+        if (frm.fields_dict.custom_section_break_l40xg) {
+            frm.toggle_display("custom_section_break_l40xg", false);
+        }
+        if (frm.fields_dict.custom_question_child_table) {
+            frm.toggle_display("custom_question_child_table", false);
         }
         toggle_questions_visibility(frm);
         if (frm.fields_dict.custom_self_appraisal_rating_html) {
@@ -165,12 +177,12 @@ function set_questions_display(frm, show) {
         }
     }
     if (frm.fields_dict.custom_section_break_l40xg) {
-        frm.set_df_property("custom_section_break_l40xg", "hidden", show ? 0 : 1);
-        frm.toggle_display("custom_section_break_l40xg", show);
+        frm.set_df_property("custom_section_break_l40xg", "hidden", 1);
+        frm.toggle_display("custom_section_break_l40xg", false);
     }
     if (frm.fields_dict.custom_question_child_table) {
-        frm.set_df_property("custom_question_child_table", "hidden", show ? 0 : 1);
-        frm.toggle_display("custom_question_child_table", show);
+        frm.set_df_property("custom_question_child_table", "hidden", 1);
+        frm.toggle_display("custom_question_child_table", false);
     }
 
     // 2. Frappe Layout Tab object toggle

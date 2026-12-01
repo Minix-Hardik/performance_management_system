@@ -113,15 +113,25 @@ def custom_validate(self):
 
     # Calculate previous and cumulative self scores (only in draft, not after submitted)
     if self.docstatus == 0 and self.employee:
-        prev_score = get_previous_self_score(self.employee, self.name)
+        prev_data = get_previous_self_scores(
+            self.employee,
+            current_appraisal=self.name,
+            start_date=self.start_date,
+            company=self.company,
+        )
+        prev_list = prev_data.get("previous_appraisals") or []
+        prev_scores = [flt(a.get("self_score")) for a in prev_list if a.get("self_score") is not None]
         has_prev_field = self.meta.has_field("custom_previous_self_score")
         has_cum_field = self.meta.has_field("custom_cumulative_self_score")
 
-        if prev_score is not None:
+        if prev_scores:
+            prev_avg = flt(sum(prev_scores) / len(prev_scores), 3)
             if has_prev_field:
-                self.custom_previous_self_score = flt(prev_score, 3)
+                self.custom_previous_self_score = prev_avg
             if has_cum_field and self.self_score is not None:
-                self.custom_cumulative_self_score = flt((flt(self.self_score) + flt(prev_score)) / 2.0, 3)
+                self.custom_cumulative_self_score = flt(
+                    (sum(prev_scores) + flt(self.self_score)) / (len(prev_scores) + 1), 3
+                )
         else:
             if has_prev_field:
                 self.custom_previous_self_score = 0.0
@@ -174,36 +184,72 @@ def custom_before_submit(self):
 Appraisal.before_submit = custom_before_submit
 
 
+def _get_year_date_range(ref_date=None, company=None):
+    # pyrefly: ignore [missing-import]
+    from frappe.utils import getdate, today
+
+    ref = getdate(ref_date or today())
+    try:
+        # pyrefly: ignore [missing-import]
+        from erpnext.accounts.utils import get_fiscal_year
+
+        fy = get_fiscal_year(ref, company=company, as_dict=True)
+        if fy and fy.year_start_date and fy.year_end_date:
+            return getdate(fy.year_start_date), getdate(fy.year_end_date)
+    except Exception:
+        pass
+
+    return getdate(f"{ref.year}-01-01"), getdate(f"{ref.year}-12-31")
+
+
 @frappe.whitelist()
-def get_previous_self_score(employee, current_appraisal=None):
+def get_previous_self_scores(employee, current_appraisal=None, start_date=None, company=None):
     if not employee:
-        return None
+        return {"previous_appraisals": [], "previous_avg_score": None, "latest_previous_score": None}
+
+    if not start_date and current_appraisal and frappe.db.exists("Appraisal", current_appraisal):
+        start_date = frappe.db.get_value("Appraisal", current_appraisal, "start_date")
+    if not company and current_appraisal and frappe.db.exists("Appraisal", current_appraisal):
+        company = frappe.db.get_value("Appraisal", current_appraisal, "company")
+
+    year_start, year_end = _get_year_date_range(start_date, company)
 
     filters = {
         "employee": employee,
-        "docstatus": 1
+        "docstatus": 1,
+        "start_date": ["between", [year_start, year_end]],
     }
     if current_appraisal:
         filters["name"] = ["!=", current_appraisal]
 
-    prev = frappe.get_all("Appraisal",
+    prev_list = frappe.get_all(
+        "Appraisal",
         filters=filters,
-        fields=["self_score", "name", "creation"],
-        order_by="creation desc",
-        limit=1
+        fields=["name", "appraisal_cycle", "self_score", "start_date", "creation"],
+        order_by="start_date asc, creation asc",
     )
 
-    if not prev:
-        # Fallback to any previous appraisal
+    if not prev_list:
         filters["docstatus"] = ["<", 2]
-        prev = frappe.get_all("Appraisal",
+        prev_list = frappe.get_all(
+            "Appraisal",
             filters=filters,
-            fields=["self_score", "name", "creation"],
-            order_by="creation desc",
-            limit=1
+            fields=["name", "appraisal_cycle", "self_score", "start_date", "creation"],
+            order_by="start_date asc, creation asc",
         )
 
-    if prev and prev[0].self_score is not None:
-        return flt(prev[0].self_score)
+    scores = [flt(a.self_score) for a in prev_list if a.self_score is not None]
+    avg_score = flt(sum(scores) / len(scores), 3) if scores else None
+    latest_score = flt(scores[-1], 3) if scores else None
 
-    return None
+    return {
+        "previous_appraisals": prev_list,
+        "previous_avg_score": avg_score,
+        "latest_previous_score": latest_score,
+    }
+
+
+@frappe.whitelist()
+def get_previous_self_score(employee, current_appraisal=None):
+    data = get_previous_self_scores(employee, current_appraisal=current_appraisal)
+    return data.get("previous_avg_score")

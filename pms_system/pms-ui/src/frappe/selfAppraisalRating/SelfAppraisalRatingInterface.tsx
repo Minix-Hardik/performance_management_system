@@ -18,10 +18,18 @@ interface RatingRow {
     custom_justification: string;
 }
 
+interface PreviousAppraisal {
+    name: string;
+    appraisal_cycle?: string;
+    self_score: number;
+    start_date?: string;
+}
+
 export const SelfAppraisalRatingInterface = ({ docname }: { docname?: string }) => {
     const [rows, setRows] = useState<RatingRow[]>([]);
     const [selfScore, setSelfScore] = useState<number>(0);
     const [previousSelfScore, setPreviousSelfScore] = useState<number | null>(null);
+    const [previousAppraisals, setPreviousAppraisals] = useState<PreviousAppraisal[]>([]);
     const [isJustificationMandatory, setIsJustificationMandatory] = useState<boolean>(false);
     const [loading, setLoading] = useState(true);
     const [employeeUserId, setEmployeeUserId] = useState<string>("");
@@ -95,46 +103,36 @@ export const SelfAppraisalRatingInterface = ({ docname }: { docname?: string }) 
                 });
         }
 
-        // Fetch previous self score for this employee
+        // Fetch all same-year previous self scores for this employee
         if (frm.doc.employee) {
-            if (frm.doc.docstatus >= 1) {
-                if (frm.doc.custom_previous_self_score !== undefined && frm.doc.custom_previous_self_score !== null) {
-                    setPreviousSelfScore(Number(frm.doc.custom_previous_self_score));
-                } else {
-                    setPreviousSelfScore(null);
-                }
-            } else if (window.frappe?.call) {
+            if (window.frappe?.call) {
                 window.frappe.call({
-                    method: "pms_system.overrides.appraisal.get_previous_self_score",
+                    method: "pms_system.overrides.appraisal.get_previous_self_scores",
                     args: {
                         employee: frm.doc.employee,
-                        current_appraisal: frm.doc.name
+                        current_appraisal: frm.doc.name,
+                        start_date: frm.doc.start_date,
+                        company: frm.doc.company
                     },
                     callback: (r: any) => {
-                        if (r && r.message !== undefined && r.message !== null) {
-                            setPreviousSelfScore(Number(r.message));
+                        if (r && r.message) {
+                            const list = Array.isArray(r.message.previous_appraisals) ? r.message.previous_appraisals : [];
+                            setPreviousAppraisals(list);
+                            if (r.message.previous_avg_score !== undefined && r.message.previous_avg_score !== null) {
+                                setPreviousSelfScore(Number(r.message.previous_avg_score));
+                            } else if (frm.doc.docstatus >= 1 && frm.doc.custom_previous_self_score !== undefined && frm.doc.custom_previous_self_score !== null) {
+                                setPreviousSelfScore(Number(frm.doc.custom_previous_self_score));
+                            } else {
+                                setPreviousSelfScore(null);
+                            }
                         } else {
+                            setPreviousAppraisals([]);
                             setPreviousSelfScore(null);
                         }
                     }
                 });
-            } else if (window.frappe?.db) {
-                window.frappe.db.get_list("Appraisal", {
-                    filters: [
-                        ["employee", "=", frm.doc.employee],
-                        ["name", "!=", frm.doc.name],
-                        ["docstatus", "<", 2]
-                    ],
-                    fields: ["self_score", "name"],
-                    order_by: "creation desc",
-                    limit: 1
-                }).then((res: any) => {
-                    if (res && res.length > 0 && res[0].self_score !== undefined && res[0].self_score !== null) {
-                        setPreviousSelfScore(Number(res[0].self_score));
-                    } else {
-                        setPreviousSelfScore(null);
-                    }
-                }).catch(() => setPreviousSelfScore(null));
+            } else if (frm.doc.docstatus >= 1 && frm.doc.custom_previous_self_score !== undefined && frm.doc.custom_previous_self_score !== null) {
+                setPreviousSelfScore(Number(frm.doc.custom_previous_self_score));
             }
         }
 
@@ -183,6 +181,20 @@ export const SelfAppraisalRatingInterface = ({ docname }: { docname?: string }) 
     const isWorkflowStateAllow = !workflowStatus || workflowStatus === "Self Appraisal" || workflowStatus === "Draft";
     const employeeCanEdit = isEmployeeOrAdmin && isWorkflowStateAllow && frm.doc.docstatus === 0;
 
+    const computeCumulativeScore = (currentScore: number) => {
+        const validPrevScores = previousAppraisals
+            .filter((p) => p.self_score !== null && p.self_score !== undefined)
+            .map((p) => Number(p.self_score));
+
+        if (validPrevScores.length > 0) {
+            const prevSum = validPrevScores.reduce((acc, s) => acc + s, 0);
+            return (prevSum + currentScore) / (validPrevScores.length + 1);
+        }
+        return previousSelfScore !== null && previousSelfScore !== undefined
+            ? (currentScore + previousSelfScore) / 2.0
+            : currentScore;
+    };
+
     const recalculateTotalScore = (updatedRows: RatingRow[]) => {
         if (frm.doc.docstatus >= 1) return;
 
@@ -199,10 +211,8 @@ export const SelfAppraisalRatingInterface = ({ docname }: { docname?: string }) 
         frm.set_value("self_score", total);
         frm.refresh_field("self_score");
 
-        // Update Cumulative Score in doc
-        const cumulative = previousSelfScore !== null && previousSelfScore !== undefined
-            ? (total + previousSelfScore) / 2.0
-            : total;
+        // Update Cumulative Score in doc based on all same-year previous appraisals + current
+        const cumulative = computeCumulativeScore(total);
 
         if (frm.fields_dict?.custom_cumulative_self_score) {
             frm.set_value("custom_cumulative_self_score", cumulative);
@@ -263,14 +273,27 @@ export const SelfAppraisalRatingInterface = ({ docname }: { docname?: string }) 
 
     return (
         <div className="ef-w-full ef-bg-[#1a1a1a] ef-p-6 ef-rounded-lg ef-shadow-lg ef-border ef-border-[#2d2d2d] ef-font-sans ef-text-[#e0e0e0]">
-            <div className="ef-flex ef-justify-between ef-items-center ef-mb-4">
+            <div className="ef-flex ef-flex-wrap ef-justify-between ef-items-center ef-gap-3 ef-mb-4">
                 <h3 className="ef-text-lg ef-font-bold ef-text-white">Self Appraisal Ratings</h3>
-                <div className="ef-flex ef-items-center ef-gap-3">
-                    <div className="ef-bg-[#222] ef-px-4 ef-py-2 ef-rounded ef-border ef-border-[#333]">
+                <div className="ef-flex ef-flex-wrap ef-items-center ef-gap-3">
+                    <div
+                        className="ef-bg-[#222] ef-px-4 ef-py-2 ef-rounded ef-border ef-border-[#333]"
+                        title={
+                            previousAppraisals.length > 0
+                                ? previousAppraisals
+                                      .map((p) => `${p.appraisal_cycle || p.name}: ${Number(p.self_score || 0).toFixed(2)}`)
+                                      .join(" | ")
+                                : undefined
+                        }
+                    >
                         <span className="ef-text-xs ef-text-gray-400 ef-mr-2">Previous Self Score:</span>
                         <span className="ef-text-base ef-font-bold ef-text-[#38bdf8]">
-                            {previousSelfScore !== null && previousSelfScore !== undefined
-                                ? previousSelfScore.toFixed(2)
+                            {previousAppraisals.length > 0
+                                ? previousAppraisals
+                                      .map((p) => parseFloat(Number(p.self_score || 0).toFixed(2)))
+                                      .join(", ")
+                                : previousSelfScore !== null && previousSelfScore !== undefined
+                                ? parseFloat(previousSelfScore.toFixed(2))
                                 : "—"}
                         </span>
                     </div>
@@ -283,9 +306,7 @@ export const SelfAppraisalRatingInterface = ({ docname }: { docname?: string }) 
                         <span className="ef-text-base ef-font-bold ef-text-[#34d399]">
                             {frm.doc.docstatus >= 1 && frm.doc.custom_cumulative_self_score !== undefined && frm.doc.custom_cumulative_self_score !== null
                                 ? Number(frm.doc.custom_cumulative_self_score).toFixed(2)
-                                : (previousSelfScore !== null && previousSelfScore !== undefined
-                                    ? ((selfScore + previousSelfScore) / 2.0).toFixed(2)
-                                    : selfScore.toFixed(2))}
+                                : computeCumulativeScore(selfScore).toFixed(2)}
                         </span>
                     </div>
                 </div>
